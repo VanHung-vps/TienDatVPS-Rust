@@ -471,8 +471,7 @@ impl ManChoi {
         self.social = CongDong::default();
         self.effects.clear_scene();
         self.effects.preloaded_clazz = None;
-        self.tab_screen.close_pet_food_inventory();
-        self.tab_screen.is_show = false;
+        self.tab_screen.close();
         self.msg_chat.is_show = false;
         self.chat_bar.is_show = false;
         self.pet = None;

@@ -24,6 +24,7 @@ impl QuanLyAcc {
             HopThoaiQLTK::Account { .. } => ("Thêm Acc", 380.0),
             HopThoaiQLTK::Proxy { .. } => ("Kho Proxy", 940.0),
             HopThoaiQLTK::Settings { .. } => ("Cài đặt", 425.0),
+            HopThoaiQLTK::ThongKeCT { .. } => ("Thống kê NL CT", 360.0),
             HopThoaiQLTK::Delete => ("Xóa tài khoản", 320.0),
         };
         let viewport = ctx.content_rect().size();
@@ -130,6 +131,16 @@ impl QuanLyAcc {
                                     } => {
                                         settings_fields(ui, draft, advanced);
                                         show_error(ui, error);
+                                        false
+                                    }
+                                    HopThoaiQLTK::ThongKeCT { id } => {
+                                        if let Some(account) = self.data.account(*id) {
+                                            ui.strong(&account.username);
+                                        }
+                                        let scan = self.runtime.sessions.get(id)
+                                            .filter(|session| !session.stopping())
+                                            .map(|session| &session.market_scan);
+                                        panels::battlefield_materials(ui, scan);
                                         false
                                     }
                                     HopThoaiQLTK::Delete => {
@@ -287,7 +298,8 @@ impl QuanLyAcc {
             HopThoaiQLTK::Account { account, .. } if account.id == 0 => "Thêm vào lưới",
             HopThoaiQLTK::Account { .. } => "Lưu thay đổi",
             HopThoaiQLTK::Delete => "Xóa",
-            HopThoaiQLTK::Settings { .. } | HopThoaiQLTK::Proxy { .. } => return false,
+            HopThoaiQLTK::Settings { .. } | HopThoaiQLTK::Proxy { .. }
+            | HopThoaiQLTK::ThongKeCT { .. } => return false,
         };
         let mut accept = false;
         let mut cancel = false;

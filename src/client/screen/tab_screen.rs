@@ -426,6 +426,15 @@ impl BangTabGame {
         true
     }
 
+    pub(crate) fn close(&mut self) {
+        self.close_pet_food_inventory();
+        self.is_show = false;
+        self.compact_tip = false;
+        self.preview_scroll = 0;
+        self.preview_bounds = None;
+        self.hotkey_picker_target = None;
+    }
+
     pub fn is_shop_tab_active(&self) -> bool {
         self.pet_food_picker.is_none()
             && self.is_shop_mode && (self.is_single_shop_tab || self.select_tab == 1)
@@ -892,7 +901,9 @@ impl BangTabGame {
         if !self.is_show {
             return ThaoTacTab::None;
         }
-        if self.preview_at(px, py).is_some() {
+        let in_body = (self.x_begin..self.x_begin + self.w_black).contains(&px)
+            && (self.y_begin..self.y_begin + self.h_black).contains(&py);
+        if self.preview_at(px, py).is_some() && !(in_body && self.is_item_grid()) {
             return ThaoTacTab::None;
         }
         self.preview_scroll = 0;
@@ -1079,11 +1090,7 @@ impl BangTabGame {
         }
 
         // Main panel body hit test
-        if px >= self.x_begin
-            && px < self.x_begin + self.w_black
-            && py >= self.y_begin
-            && py < self.y_begin + self.h_black
-        {
+        if in_body {
             if self.is_item_grid() {
                 let cols = self.num_w_inven;
                 let slots = self.grid_slots(inven);
@@ -1982,8 +1989,11 @@ impl BangTabGame {
         let title_count = title.len().clamp(1, 2) as i32;
         let sockets_per_row = ((width - 12) / SOCKET_CELL).max(1) as usize;
         let sockets_h = sockets.len().div_ceil(sockets_per_row) as i32 * SOCKET_CELL;
-        let space_above = (cell_y - 7).max(0);
-        let space_below = (self.h_screen - cell_y - self.w_one_item - 7).max(0);
+        // Chừa hàng đầu của lưới để dễ nhìn và chọn vật phẩm khi đang xem mô tả.
+        let top_limit = if self.is_item_grid() { self.y_begin + self.w_one_item } else { 4 };
+        let below_y = (cell_y + self.w_one_item + 3).max(top_limit);
+        let space_above = (cell_y - top_limit - 3).max(0);
+        let space_below = (self.h_screen - below_y - 4).max(0);
         let display_rows = rows.iter().flat_map(|(line, color, diff)| {
             let font = draw_colored_text(fonts, *color);
             let diff_width = diff.as_ref().map_or(0, |(text, up)| {
@@ -2006,7 +2016,7 @@ impl BangTabGame {
         let scroll = self.preview_scroll.clamp(0, limit);
         let height = header_h + body_h;
         let x = (cell_x + self.w_one_item / 2 - width / 2).clamp(4, self.w_screen - width - 4);
-        let y = if above { cell_y - height - 3 } else { cell_y + self.w_one_item + 3 };
+        let y = if above { cell_y - height - 3 } else { below_y };
         self.preview_bounds = Some((x, y, width, height, limit));
         g.set_color(0x3f3930);
         g.fill_rect(x, y, width, height, false);
@@ -2860,6 +2870,42 @@ impl BangTabGame {
 #[cfg(test)]
 mod inventory_grid_tests {
     use super::*;
+
+    #[test]
+    fn inventory_preview_leaves_top_row_visible_and_passes_clicks_to_the_grid() {
+        let canvas = crate::game_canvas::KhungGame::new(300, 300);
+        let mut tab = BangTabGame::new(300, 300, true);
+        let player = TrangThaiNhanVat::new();
+        let skills = BoKyNang::default();
+        let rebuild = TrangThaiRen::default();
+        let item = VatPham {
+            id: 95,
+            item_category: 7,
+            item_name: "Kí tự A".into(),
+            content: "Dùng để ghép chữ.".into(),
+            ..Default::default()
+        };
+        let mut inven = HanhTrang::default();
+        inven.inventory = vec![item.clone(); tab.num_w_inven as usize * 3];
+        tab.open_hero_tabs(TAB_INVEN);
+        let cell = tab.w_one_item;
+        let x = tab.x_begin + cell;
+        let y = tab.y_begin + cell;
+        assert_eq!(tab.handle_click(x + 5, y + 5, &player, &inven, &skills, &rebuild, false), ThaoTacTab::None);
+
+        let mut frame = DoHoa::new(300, 300);
+        tab.paint_compact_tooltip(&mut frame, &canvas.assets, &canvas.fonts, &mut inven, &player, &item, x, y, false);
+        let (_, top, _, _, _) = tab.preview_bounds.unwrap();
+        assert!(top >= tab.y_begin + cell);
+
+        let (hit_x, hit_y) = (x + 5, top + 1);
+        assert!(tab.preview_at(hit_x, hit_y).is_some());
+        assert_eq!(tab.handle_click(hit_x, hit_y, &player, &inven, &skills, &rebuild, false), ThaoTacTab::None);
+        let third_row_slot = 2 * tab.num_w_inven as usize + 1;
+        assert_eq!(tab.id_select, third_row_slot);
+        assert_eq!(tab.handle_click(hit_x, hit_y, &player, &inven, &skills, &rebuild, false),
+            ThaoTacTab::OpenItemContextMenu { idx: third_row_slot });
+    }
 
     #[test]
     fn compact_inventory_and_equipment_pages_have_clickable_details() {

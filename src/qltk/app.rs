@@ -62,6 +62,7 @@ enum HopThoaiQLTK {
         error: String,
         advanced: bool,
     },
+    ThongKeCT { id: u64 },
     Delete,
 }
 
@@ -104,6 +105,7 @@ pub struct QuanLyAcc {
     compact_tools: bool,
     character_name_draft: (BTreeSet<u64>, String),
     attendance_log: Option<(u64, Instant, Vec<DongDiemDanh>)>,
+    battle_log: Option<(u64, Instant, Vec<super::panels::DongNhatKyCT>)>,
     dialog: Option<HopThoaiQLTK>,
     notice: String,
     proxy_results: BTreeMap<String, KiemTraProxy>,
@@ -146,6 +148,7 @@ impl QuanLyAcc {
             compact_tools: false,
             character_name_draft: Default::default(),
             attendance_log: None,
+            battle_log: None,
             dialog: None,
             notice,
             proxy_results: BTreeMap::new(),

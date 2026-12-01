@@ -2334,8 +2334,13 @@ impl KhungGame {
         let first_entry = self.current_screen == LoaiManHinh::LoadMap;
         let ship_landing = self.current_screen == LoaiManHinh::Sailing
             && crate::managed_client::boat_destination(self.load_map.id_map) == Some(id);
+        let (tele, area, map_type, is_village) = area_info.unwrap_or((0, 0, 0, false));
+        let map_changed = id != self.load_map.id_map || tele == 1;
         self.ship_trip = None;
         self.reset_world_transition();
+        if map_changed && self.game.tab_screen.select_tab == TAB_INVEN && !self.game.tab_screen.is_shop_mode {
+            self.game.tab_screen.close();
+        }
         self.ship_landing = ship_landing;
         self.load_map.id_map = id;
         self.place_player_after_transition(px, py);
@@ -2406,7 +2411,6 @@ impl KhungGame {
         let bg_c = self.game.map_back.as_ref().map(|b| b.color_mini);
         self.load_map.rebuild_minimap(bg_c);
 
-        let (tele, area, map_type, is_village) = area_info.unwrap_or((0, 0, 0, false));
         self.load_map.area = area;
         self.load_screen.is_tele = tele == 1;
         self.load_map.type_map = map_type;
@@ -10616,8 +10620,11 @@ mod tests {
         m_map.write_byte(0); // typeMap
         m_map.write_boolean(true); // isMapLang
         m_map.write_boolean(false);
+        canvas.current_screen = LoaiManHinh::Game;
+        canvas.game.tab_screen.open_hero_tabs(TAB_INVEN);
         canvas.handle_server_message(GoiTin::new_in(12, m_map.data));
 
+        assert!(!canvas.game.tab_screen.is_show);
         assert!(canvas.load_screen.is_next_map);
         assert_eq!(canvas.load_map.id_map, 7);
         assert_eq!(canvas.load_map.name_map, "Lang Soi");
@@ -12475,6 +12482,7 @@ mod repair_tests {
     fn incomplete_map_change_preserves_the_current_world() {
         let mut canvas = KhungGame::new(423, 383);
         canvas.load_map.id_map = 12;
+        canvas.game.tab_screen.open_hero_tabs(TAB_INVEN);
         canvas.game.player.main.x = 120;
         canvas.game.add_or_update_object(DoiTuongGame::new_player(45, CAT_PLAYER, "Other", 130, 90));
         let mut msg = GoiTin::new_out(12);
@@ -12485,6 +12493,7 @@ mod repair_tests {
         msg.write_utf("Map");
         msg.write_short(12);
         canvas.handle_server_message(msg);
+        assert!(canvas.game.tab_screen.is_show);
         assert_eq!(canvas.load_map.id_map, 12);
         assert_eq!(canvas.game.player.main.x, 120);
         assert_eq!(canvas.game.vec_players.len(), 1);

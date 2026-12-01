@@ -1777,48 +1777,143 @@ fn vip(ui: &mut Ui, tab: &str, profile: &mut CauHinhFarm) {
     });
 }
 
-pub(super) fn battlefield(ui: &mut Ui, profile: &mut CauHinhFarm, scan: Option<&QuetHanhTrang>) -> Option<ThaoTacGianHang> {
+pub(super) struct DongNhatKyCT {
+    pub gio: String,
+    pub ket_qua: &'static str,
+}
+
+pub(super) fn battlefield(
+    ui: &mut Ui,
+    profile: &mut CauHinhFarm,
+    scan: Option<&QuetHanhTrang>,
+    journal: Option<&[DongNhatKyCT]>,
+) -> Option<ThaoTacGianHang> {
     const OPEN: u16 = 20 * 60 + 45;
     const START: u16 = 21 * 60 + 30;
+    const ZONES: [&str; 3] = ["Không đổi khu", "Khu chỉ định", "Khu ít người"];
+
+    let mut action = None;
+    let width = ui.available_width().min(340.0);
+    ui.allocate_ui_with_layout(egui::vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
+        ui.set_width(width);
+        card(ui, "Auto Chiến Trường", |ui| {
+            flag(ui, profile, BATTLE_ENABLED, "Bật Auto Chiến Trường")
+                .on_hover_text(format!("{BATTLE_REGISTRATION_FEE} ngọc/lượt đăng ký"));
+            flag(ui, profile, BATTLE_HOUSE, "Auto đánh nhà chính");
+            flag(ui, profile, BATTLE_XA_NU, "Auto ưu tiên Xà nữ");
+
+            let previous_mode = match profile.number(BATTLE_ZONE_MODE, 0) {
+                1 => 1,
+                2 => 2,
+                _ => 0,
+            };
+            let mut mode = previous_mode;
+            let previous_range = profile.number(BATTLE_RANGE, 120).clamp(30, 500);
+            let previous_zone = profile.number(BATTLE_ZONE, 1).clamp(1, 64);
+            let mut range = previous_range;
+            let mut zone = previous_zone;
+            ui.columns(2, |columns| {
+                let [left, right] = columns else { unreachable!() };
+                left.label("Tầm đánh (px)");
+                let width = left.available_width();
+                stepper(left, width, &mut range, 30..=500, 10.0);
+                right.label("Khu chỉ định");
+                right.add_enabled_ui(mode == 1, |ui| {
+                    let width = ui.available_width();
+                    stepper(ui, width, &mut zone, 1..=64, 1.0);
+                });
+            });
+            if range != previous_range {
+                profile.options.insert(BATTLE_RANGE.into(), range.into());
+            }
+            if zone != previous_zone {
+                profile.options.insert(BATTLE_ZONE.into(), zone.into());
+            }
+
+            let previous = profile.battle_registration_minute();
+            let mut selected = previous;
+            let display_time = |minute: u16| format!("{:02}:{:02}", minute / 60, minute % 60);
+            ui.columns(2, |columns| {
+                let [left, right] = columns else { unreachable!() };
+                left.label("Giờ đăng ký");
+                egui::ComboBox::from_id_salt("battle_hour")
+                    .width(left.available_width())
+                    .height(210.0)
+                    .truncate()
+                    .selected_text(selected.map_or_else(|| "Chọn giờ".into(), display_time))
+                    .show_ui(left, |ui| {
+                        for minute in OPEN..START {
+                            ui.selectable_value(&mut selected, Some(minute), display_time(minute));
+                        }
+                    });
+                right.label("Đổi khu");
+                egui::ComboBox::from_id_salt(BATTLE_ZONE_MODE)
+                    .width(right.available_width())
+                    .truncate()
+                    .selected_text(ZONES[mode])
+                    .show_ui(right, |ui| {
+                        for (index, label) in ZONES.into_iter().enumerate() {
+                            ui.selectable_value(&mut mode, index, label);
+                        }
+                    });
+            });
+            if let Some(minute) = selected.filter(|_| selected != previous) {
+                profile.options.insert("battle_hour".into(), display_time(minute).into());
+            }
+            if mode != previous_mode {
+                profile.options.insert(BATTLE_ZONE_MODE.into(), mode.into());
+            }
+            match selected {
+                Some(minute) if minute < OPEN => { ui.small("Đăng ký sớm nhất lúc 20:45."); }
+                Some(minute) if minute < START => {}
+                _ => { ui.colored_label(rgb(170, 48, 36), "Chọn giờ từ 20:45 đến 21:29."); }
+            }
+
+            let can_scan = scan.is_some_and(|scan| !matches!(scan, QuetHanhTrang::Waiting { .. }));
+            let button = egui::Button::new("Thống kê NL CT")
+                .min_size(egui::vec2(ui.available_width(), ui.spacing().interact_size.y));
+            if ui.add_enabled(can_scan, button)
+                .on_disabled_hover_text("Chọn một nick đang trong game để đọc hành trang.")
+                .clicked()
+            {
+                action = Some(ThaoTacGianHang::Scan);
+            }
+        });
+
+        card(ui, "Nhật ký Chiến Trường", |ui| {
+            match journal {
+                None => { ui.small("Chọn một nick để xem nhật ký."); }
+                Some([]) => { ui.small("Hôm nay chưa có nhật ký đăng ký."); }
+                Some(entries) => {
+                    egui::ScrollArea::vertical().id_salt("battle_journal").max_height(125.0)
+                        .show(ui, |ui| {
+                            egui::Grid::new("battle_entries").striped(true).show(ui, |ui| {
+                                ui.strong("Giờ");
+                                ui.strong("Kết quả đăng ký");
+                                ui.end_row();
+                                for entry in entries {
+                                    ui.label(&entry.gio);
+                                    ui.label(entry.ket_qua);
+                                    ui.end_row();
+                                }
+                            });
+                        });
+                }
+            }
+        });
+        ui.collapsing("Lịch đăng ký", |ui| battlefield_schedule(ui, profile));
+    });
+    action
+}
+
+fn battlefield_schedule(ui: &mut Ui, profile: &mut CauHinhFarm) {
     const DAYS: [&str; 7] = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
 
-    card(ui, "Auto Chiến Trường", |ui| {
-        ui.horizontal_wrapped(|ui| {
-            flag(ui, profile, BATTLE_ENABLED, "Bật Auto Chiến Trường");
-            ui.small(format!("{BATTLE_REGISTRATION_FEE} ngọc/lượt đăng ký"));
-        });
-        ui.separator();
+    ui.vertical(|ui| {
         ui.horizontal_wrapped(|ui| {
             flag_with_default(ui, profile, "battle_auto_register", "Tự đăng ký", true);
             ui.small("20:45–21:30 · UTC+7");
         });
-
-        let previous = profile.battle_registration_minute();
-        let mut selected = previous;
-        let display_time = |minute: u16| format!("{:02}:{:02}", minute / 60, minute % 60);
-        field(ui, 95.0, |ui| field_label(ui, "Giờ đăng ký"), |ui| {
-            egui::ComboBox::from_id_salt("battle_hour")
-                .width(95.0)
-                .height(210.0)
-                .selected_text(selected.map_or_else(|| "Chọn giờ".into(), display_time))
-                .show_ui(ui, |ui| {
-                    for minute in OPEN..START {
-                        ui.selectable_value(&mut selected, Some(minute), display_time(minute));
-                    }
-                });
-        });
-        if let Some(minute) = selected.filter(|_| selected != previous) {
-            profile.options.insert("battle_hour".into(), display_time(minute).into());
-        }
-        match selected {
-            Some(minute) if minute < OPEN => {
-                ui.small("Đăng ký sớm nhất lúc 20:45.");
-            }
-            Some(minute) if minute < START => {}
-            _ => {
-                ui.colored_label(rgb(170, 48, 36), "Chọn giờ từ 20:45 đến 21:29.");
-            }
-        }
 
         let previous_days = std::array::from_fn::<_, 7, _>(|index| profile.battle_day_allowed(index as u64 + 1));
         let mut days = previous_days;
@@ -1845,76 +1940,38 @@ pub(super) fn battlefield(ui: &mut Ui, profile: &mut CauHinhFarm, scan: Option<&
         });
         ui.small("Nhập mã xác minh trong cửa sổ game.");
     });
+}
 
-    let mut action = None;
-    card(ui, "Chiến đấu & nguyên liệu", |ui| {
-        ui.horizontal_wrapped(|ui| {
-            flag(ui, profile, BATTLE_HOUSE, "Đánh nhà chính");
-            flag(ui, profile, BATTLE_XA_NU, "Ưu tiên Xà nữ");
-        });
-        let previous_mode = match profile.number(BATTLE_ZONE_MODE, 0) {
-            1 => 1,
-            2 => 2,
-            _ => 0,
-        };
-        let mut mode = previous_mode;
-        choice(ui, BATTLE_ZONE_MODE, "Đổi khu", &mut mode, &["Không đổi khu", "Khu chỉ định", "Khu ít người"]);
-        if mode != previous_mode {
-            profile.options.insert(BATTLE_ZONE_MODE.into(), mode.into());
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.horizontal(|ui| {
-                ui.label("Tầm đánh (px)");
-                let mut range = profile.number(BATTLE_RANGE, 120).clamp(30, 500);
-                if ui.add(egui::DragValue::new(&mut range).range(30..=500)).changed() {
-                    profile.options.insert(BATTLE_RANGE.into(), range.into());
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Khu chỉ định");
-                let mut zone = profile.number(BATTLE_ZONE, 1).clamp(1, 64);
-                if ui.add_enabled(mode == 1,
-                    egui::DragValue::new(&mut zone).range(1..=64)).changed()
+pub(super) fn battlefield_materials(ui: &mut Ui, scan: Option<&QuetHanhTrang>) {
+    match scan {
+        Some(QuetHanhTrang::Waiting { .. }) => { ui.small("Đang đọc hành trang…"); }
+        Some(QuetHanhTrang::Error(error)) => { ui.label(error); }
+        Some(QuetHanhTrang::Ready { snapshot, .. }) => {
+            let mut counts = [0i32; BATTLE_MATERIALS.len()];
+            let names = BATTLE_MATERIALS.map(forge_item_name);
+            for item in &snapshot.items {
+                if item.category != 7 || item.quantity <= 0 { continue; }
+                let name = forge_item_name(&item.name);
+                if let Some(index) = names.iter().position(|expected| *expected == name
+                    || *expected == "chan ki da" && name == "chan ky da")
                 {
-                    profile.options.insert(BATTLE_ZONE.into(), zone.into());
+                    counts[index] += i32::from(item.quantity);
+                }
+            }
+            ui.label(format!("Tổng trong hành trang · {}", counts.iter().sum::<i32>()));
+            egui::Grid::new("battle_material_counts").striped(true).show(ui, |ui| {
+                ui.strong("Nguyên liệu");
+                ui.strong("Số lượng");
+                ui.end_row();
+                for (name, count) in BATTLE_MATERIALS.into_iter().zip(counts) {
+                    ui.label(name);
+                    ui.label(count.to_string());
+                    ui.end_row();
                 }
             });
-        });
-        if ui.add_enabled(scan.is_some_and(|scan| !matches!(scan, QuetHanhTrang::Waiting { .. })),
-            egui::Button::new("Thống kê NL CT"))
-            .on_disabled_hover_text("Chọn một nick đang trong game để đọc hành trang.")
-            .clicked()
-        {
-            action = Some(ThaoTacGianHang::Scan);
         }
-        match scan {
-            Some(QuetHanhTrang::Waiting { .. }) => { ui.small("Đang đọc hành trang…"); }
-            Some(QuetHanhTrang::Error(error)) => { ui.label(error); }
-            Some(QuetHanhTrang::Ready { snapshot, .. }) => {
-                let mut counts = [0i32; BATTLE_MATERIALS.len()];
-                let names = BATTLE_MATERIALS.map(forge_item_name);
-                for item in &snapshot.items {
-                    if item.category != 7 || item.quantity <= 0 { continue; }
-                    let name = forge_item_name(&item.name);
-                    if let Some(index) = names.iter().position(|expected| *expected == name
-                        || *expected == "chan ki da" && name == "chan ky da")
-                    {
-                        counts[index] += i32::from(item.quantity);
-                    }
-                }
-                ui.label(format!("Tổng trong hành trang · {}", counts.iter().sum::<i32>()));
-                egui::Grid::new("battle_material_counts").striped(true).show(ui, |ui| {
-                    for (name, count) in BATTLE_MATERIALS.into_iter().zip(counts) {
-                        ui.label(name);
-                        ui.label(count.to_string());
-                        ui.end_row();
-                    }
-                });
-            }
-            _ => {}
-        }
-    });
-    action
+        _ => { ui.label("Chưa đọc được hành trang của nick này."); }
+    }
 }
 
 fn trade(ui: &mut Ui, profile: &mut CauHinhFarm) {

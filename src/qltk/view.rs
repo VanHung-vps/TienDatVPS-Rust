@@ -1161,6 +1161,14 @@ impl QuanLyAcc {
             let forge_tab = tool_tab == "Cường hóa";
             let lottery_tab = tool_tab == "Mở ly";
             let battlefield_tab = tool_tab == "Chiến Trường";
+            let battle_log = account_id.filter(|_| battlefield_tab && !multiple).map(|id| {
+                let now = Instant::now();
+                if self.battle_log.as_ref().is_none_or(|(cached, due, _)| *cached != id || now >= *due) {
+                    let entries = self.store.as_ref().map_or_else(Vec::new, |store| read_battle_log(store.root(), id));
+                    self.battle_log = Some((id, now + std::time::Duration::from_secs(1), entries));
+                }
+                self.battle_log.as_ref().map_or(&[][..], |(_, _, entries)| entries.as_slice())
+            });
             let tool_session = account_id.filter(|_| !multiple)
                 .and_then(|id| self.runtime.sessions.get(&id))
                 .filter(|session| !session.stopping());
@@ -1241,7 +1249,7 @@ impl QuanLyAcc {
                                                 session.latest.as_ref().is_some_and(|report| report.phase == TrangThaiPhien::Online)
                                             }).map(|session| &session.market_scan);
                                             market_action = ui.push_id(account_id, |ui| {
-                                                panels::battlefield(ui, &mut profile, scan)
+                                                panels::battlefield(ui, &mut profile, scan, battle_log)
                                             }).inner;
                                             None
                                         } else if boss_tab {
@@ -1298,7 +1306,11 @@ impl QuanLyAcc {
                     panels::ThaoTacGianHang::Scan => self.runtime.scan_market_inventory(id),
                     panels::ThaoTacGianHang::Invite => self.runtime.invite_market_buyer(id),
                 };
-                if let Err(error) = result { self.notice = error.to_string(); }
+                match result {
+                    Ok(()) if battlefield_tab => self.dialog = Some(HopThoaiQLTK::ThongKeCT { id }),
+                    Ok(()) => {}
+                    Err(error) => self.notice = error.to_string(),
+                }
             }
         });
     }
@@ -1316,6 +1328,49 @@ fn read_attendance_log(root: &std::path::Path, id: u64) -> Vec<knight_client::ma
         }
     }
     recent.into_iter().rev().collect()
+}
+
+fn read_battle_log(root: &std::path::Path, id: u64) -> Vec<panels::DongNhatKyCT> {
+    use std::io::{BufRead, Read, Seek, SeekFrom};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let path = root.join("rms").join(id.to_string()).join("knight-diagnostics.log");
+    let Ok(mut file) = std::fs::File::open(path) else { return Vec::new() };
+    let Ok(metadata) = file.metadata() else { return Vec::new() };
+    // Chỉ đọc phần cuối nhật ký của nick đang chọn để tránh quét cả tệp lớn.
+    let start = metadata.len().saturating_sub(32 * 1024);
+    if file.seek(SeekFrom::Start(start)).is_err() { return Vec::new() }
+    let mut reader = std::io::BufReader::new(file.take(metadata.len() - start));
+    if start > 0 { let _ = reader.read_until(b'\n', &mut Vec::new()); }
+    let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else { return Vec::new() };
+    const UTC_PLUS_7: u64 = 7 * 3600;
+    const DAY: u64 = 24 * 3600;
+    let today = (now.as_secs() + UTC_PLUS_7) / DAY;
+    let mut entries = std::collections::VecDeque::with_capacity(20);
+    for line in reader.lines().map_while(Result::ok) {
+        let Some((time, rest)) = line.split_once(' ') else { continue };
+        let Some((_, event)) = rest.split_once(' ') else { continue };
+        let Ok(time) = time.parse::<u64>() else { continue };
+        let time = time / 1000 + UTC_PLUS_7;
+        if time / DAY != today { continue }
+        let ket_qua = if event.starts_with("ct registration started ") {
+            "Bắt đầu đăng ký"
+        } else if let Some(result) = event.strip_prefix("ct registration result=") {
+            match result.split_whitespace().next() {
+                _ if result.ends_with("saved=false") => "Chưa lưu được kết quả",
+                Some("Registered") => "Đã đăng ký",
+                Some("IncorrectCode") => "Sai mã xác minh",
+                Some("Rejected") => "Máy chủ từ chối đăng ký",
+                _ => continue,
+            }
+        } else {
+            continue;
+        };
+        let gio = format!("{:02}:{:02}:{:02}", time % DAY / 3600, time % 3600 / 60, time % 60);
+        if entries.len() == 20 { entries.pop_front(); }
+        entries.push_back(panels::DongNhatKyCT { gio, ket_qua });
+    }
+    entries.into_iter().rev().collect()
 }
 
 fn character_location(character: &NhanVat) -> String {
@@ -2682,19 +2737,22 @@ mod tests {
         for width in [550.0, SPLIT_MIN_WIDTH, 890.0] {
             let battlefield = draw_at(&mut manager, &ctx, width, 590.0);
             for label in [
-                registration, "10 ngọc/lượt đăng ký", "Giờ đăng ký", "20:45",
-                "Ngày chạy", "T2", "CN", "Tự đăng ký", "Tự vào lại", "21:30–22:30",
-                "Nhập mã xác minh trong cửa sổ game.", "Đánh nhà chính",
-                "Ưu tiên Xà nữ", "Tầm đánh (px)", "Khu chỉ định", "Đổi khu",
-                "Không đổi khu", "Thống kê NL CT",
+                registration, "Giờ đăng ký", "20:45", "Auto đánh nhà chính",
+                "Auto ưu tiên Xà nữ", "Tầm đánh (px)", "Khu chỉ định", "Đổi khu",
+                "Không đổi khu", "Thống kê NL CT", "Nhật ký Chiến Trường", "Lịch đăng ký",
             ] {
                 assert!(visible_text(&battlefield, label).is_some(), "{label} clipped at width {width}");
             }
+            let range = visible_text(&battlefield, "Tầm đánh (px)").unwrap();
+            let zone = visible_text(&battlefield, "Khu chỉ định").unwrap();
+            assert!((range.center().y - zone.center().y).abs() < 2.0);
+            assert!(range.right() < zone.left());
+            assert!(visible_text(&battlefield, "Ngày chạy").is_none());
         }
         assert_eq!(std::fs::read(root.join("accounts.dat")).unwrap(), before_viewing);
         click(&mut manager, registration);
-        click(&mut manager, "Đánh nhà chính");
-        click(&mut manager, "Ưu tiên Xà nữ");
+        click(&mut manager, "Auto đánh nhà chính");
+        click(&mut manager, "Auto ưu tiên Xà nữ");
         click(&mut manager, "Không đổi khu");
         let zone_choices = draw_at(&mut manager, &ctx, 890.0, 590.0);
         assert!(visible_text(&zone_choices, "Khu ít người").is_some());
@@ -2703,6 +2761,8 @@ mod tests {
         let hours = draw_at(&mut manager, &ctx, 890.0, 590.0);
         assert!(visible_text(&hours, "20:46").is_some(), "registration times did not open");
         click(&mut manager, "20:46");
+        click(&mut manager, "Lịch đăng ký");
+        let _ = draw_at(&mut manager, &ctx, 890.0, 590.0);
         click(&mut manager, "T2");
         drop(manager);
 
@@ -2744,17 +2804,47 @@ mod tests {
             received: Instant::now(),
         };
         let mut profile = CauHinhFarm::default();
-        let output = ctx.run(egui::RawInput {
+        let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(350.0, 1000.0))),
             ..Default::default()
-        }, |ctx| {
+        };
+        let page = ctx.run(input.clone(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let _ = panels::battlefield(ui, &mut profile, Some(&scan));
+                let _ = panels::battlefield(ui, &mut profile, Some(&scan), None);
+            });
+        });
+        assert!(visible_text(&page, "Thống kê NL CT").is_some());
+        assert!(visible_text(&page, "Tổng trong hành trang · 11").is_none());
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                panels::battlefield_materials(ui, Some(&scan));
             });
         });
         assert!(visible_text(&output, "Tổng trong hành trang · 11").is_some());
         assert!(visible_text(&output, "Tinh tú").is_none());
         assert!(profile.options.is_empty());
+    }
+
+    #[test]
+    fn ct_nhat_ky_doc_ket_qua_trong_ngay_cua_nick_dang_chon() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let root = std::env::temp_dir().join(format!("qltk-battle-log-{}", std::process::id()));
+        let nick = root.join("rms").join("17");
+        std::fs::create_dir_all(&nick).unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
+        let previous_day = now - 86_400_000;
+        std::fs::write(nick.join("knight-diagnostics.log"), format!(
+            "{previous_day} pid=1 ct registration result=Rejected submitted=true saved=true\n\
+             {now} pid=1 area changed cmd=51\n\
+             {now} pid=1 ct registration started retry=false\n\
+             {now} pid=1 ct registration result=Registered submitted=true saved=true\n"
+        )).unwrap();
+        let entries = read_battle_log(&root, 17);
+        assert_eq!(entries.iter().map(|entry| entry.ket_qua).collect::<Vec<_>>(), [
+            "Đã đăng ký", "Bắt đầu đăng ký",
+        ]);
+        assert!(read_battle_log(&root, 18).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
