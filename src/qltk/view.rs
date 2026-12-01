@@ -1605,20 +1605,24 @@ mod tests {
     }
 
     #[test]
-    fn vip_tabs_omit_the_three_farm_pages_and_keep_forge() {
+    fn vip_tabs_omit_pages_already_in_farm() {
         let ctx = egui::Context::default();
         style(&ctx);
         let mut manager = QuanLyAcc::with_data(None, DuLieuQLTK::default(), String::new());
         manager.compact_tools = true;
-        manager.change_mode(1);
         for width in [550.0, SPLIT_MIN_WIDTH, 890.0] {
+            manager.change_mode(1);
             let frame = draw_at(&mut manager, &ctx, width, 600.0);
-            for label in ["Buôn", "Bảo hộ", "Cướp", "Chiến Trường", "Săn Boss", "Cường hóa"] {
+            for label in ["Buôn", "Bảo hộ", "Cướp", "Chiến Trường", "Săn Boss"] {
                 assert!(visible_text(&frame, label).is_some(), "{label} missing at {width}");
             }
-            for label in ["Khu Mua Bán", "Phó bản", "Mở ly"] {
+            for label in ["Khu Mua Bán", "Khu mua bán", "Phó bản", "Mở ly", "Cường hóa"] {
                 assert!(visible_text(&frame, label).is_none(), "{label} still visible at {width}");
             }
+            manager.change_mode(0);
+            manager.page = panels::FARM_TABS.iter().position(|&tab| tab == "Cường hóa").unwrap();
+            let farm = draw_at(&mut manager, &ctx, width, 600.0);
+            assert!(visible_text(&farm, "Bật Auto Cường hóa").is_some());
         }
     }
 

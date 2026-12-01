@@ -24,13 +24,12 @@ use super::process::QuetHanhTrang;
 pub const MODES: [&str; 3] = ["Tool Farm", "Tool VIP", "Tool Pro"];
 pub const FARM_TABS: [&str; 6] = ["Farm", "Phó bản", "Cường hóa", "Mở ly", "Khu mua bán", "Điểm danh"];
 pub const INNER: [&str; 4] = ["Tự đánh", "Tọa độ", "Trang bị", "Nhân Vật"];
-pub const VIP: [&str; 6] = [
+pub const VIP: [&str; 5] = [
     "Buôn",
     "Bảo hộ",
     "Cướp",
     "Chiến Trường",
     "Săn Boss",
-    "Cường hóa",
 ];
 pub const PRO: [&str; 5] = [
     "Phó bản VIP",
